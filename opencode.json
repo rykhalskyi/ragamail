@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.schema.json",
+  "mcpServers": {
+    "ragamail": {
+      "type": "stdio",
+      "command": "cargo",
+      "args": ["run", "-p", "ragamail-mcp", "--manifest-path", "Cargo.toml"],
+      "env": {}
+    }
+  }
+}
