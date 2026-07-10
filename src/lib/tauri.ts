@@ -55,4 +55,7 @@ export const api = {
 
   sendEmail: (to: string, subject: string, body: string): Promise<void> =>
     invoke("send_email", { to, subject, body }),
+
+  executeRawSql: (sql: string): Promise<any> =>
+    invoke("execute_raw_sql", { sql }),
 };

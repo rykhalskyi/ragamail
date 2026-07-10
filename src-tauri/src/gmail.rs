@@ -4,8 +4,21 @@ use base64::Engine;
 use mail_parser::{Address, MimeHeaders};
 use reqwest::Client;
 use serde::Deserialize;
+use std::fs::OpenOptions;
+use std::io::Write;
 
 pub struct GmailClient;
+
+fn debug_log(msg: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("ragamail_debug.log")
+    {
+        let _ = writeln!(f, "{}", msg);
+    }
+    println!("{}", msg);
+}
 
 #[derive(Deserialize)]
 struct GmailLabelsResponse {
@@ -60,11 +73,15 @@ impl GmailClient {
             .await
             .map_err(|e| e.to_string())?;
 
-        if !res.status().is_success() {
-            return Err(format!("Gmail Labels API error: {}", res.status()));
+        let status = res.status();
+        if !status.is_success() {
+            let err_body = res.text().await.unwrap_or_default();
+            debug_log(&format!("[gmail] fetch_labels failed: status={}, body={}", status, err_body));
+            return Err(format!("Gmail Labels API error: {} - {}", status, err_body));
         }
 
         let body: GmailLabelsResponse = res.json().await.map_err(|e| e.to_string())?;
+        debug_log(&format!("[gmail] fetch_labels returned {} labels", body.labels.len()));
         
         let mut labels = Vec::new();
         for lbl in body.labels {
@@ -117,7 +134,9 @@ impl GmailClient {
             return Err(format!("Gmail List API error: {}", res.status()));
         }
 
-        let body: GmailMessagesListResponse = res.json().await.map_err(|e| e.to_string())?;
+        let body_text = res.text().await.map_err(|e| e.to_string())?;
+        debug_log(&format!("[gmail] fetch_messages_list raw response (first 500 chars): {}", &body_text[..body_text.len().min(500)]));
+        let body: GmailMessagesListResponse = serde_json::from_str(&body_text).map_err(|e| format!("Failed to parse list response: {}. Body: {}", e, body_text))?;
         
         let mut messages = Vec::new();
         if let Some(list) = body.messages {
@@ -126,6 +145,7 @@ impl GmailClient {
             }
         }
 
+        debug_log(&format!("[gmail] fetch_messages_list parsed: {} messages, nextPageToken={:?}", messages.len(), body.next_page_token));
         Ok((messages, body.next_page_token))
     }
 

@@ -34,7 +34,8 @@ pub fn run() {
             commands::get_email_detail,
             commands::search_emails,
             commands::get_labels,
-            commands::send_email
+            commands::send_email,
+            commands::execute_raw_sql
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -6,6 +6,7 @@ import { EmailPane } from "@/components/EmailPane";
 import { EmailDetail as EmailDetailView } from "@/components/EmailDetail";
 import { ComposeWindow } from "@/components/ComposeWindow";
 import { LoginScreen } from "@/components/LoginScreen";
+import { DbPlayground } from "@/components/DbPlayground";
 
 export default function App() {
   const queryClient = useQueryClient();
@@ -17,6 +18,7 @@ export default function App() {
   const [composing, setComposing] = useState(false);
   const [replyTo, setReplyTo] = useState<{ to: string; subject: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [showPlayground, setShowPlayground] = useState(false);
 
   // Check if already authenticated on startup
   useEffect(() => {
@@ -121,27 +123,35 @@ export default function App() {
         email={userEmail}
         labels={labels}
         selectedLabel={selectedLabel}
-        onSelectLabel={handleSelectLabel}
+        onSelectLabel={(label) => { handleSelectLabel(label); setShowPlayground(false); }}
         onSync={handleSync}
         onCompose={() => { setReplyTo(null); setComposing(true); }}
         onLogout={handleLogout}
+        onDbPlayground={() => setShowPlayground(p => !p)}
+        dbPlaygroundActive={showPlayground}
         syncing={syncing}
       />
 
-      <EmailPane
-        emails={emails}
-        selectedId={selectedEmailId}
-        onSelect={setSelectedEmailId}
-        onSearch={handleSearch}
-        isLoading={emailsLoading}
-        label={selectedLabel}
-      />
+      {showPlayground ? (
+        <DbPlayground />
+      ) : (
+        <>
+          <EmailPane
+            emails={emails}
+            selectedId={selectedEmailId}
+            onSelect={setSelectedEmailId}
+            onSearch={handleSearch}
+            isLoading={emailsLoading}
+            label={selectedLabel}
+          />
 
-      <EmailDetailView
-        email={emailDetail ?? null}
-        isLoading={!!selectedEmailId && detailLoading}
-        onReply={handleReply}
-      />
+          <EmailDetailView
+            email={emailDetail ?? null}
+            isLoading={!!selectedEmailId && detailLoading}
+            onReply={handleReply}
+          />
+        </>
+      )}
 
       {composing && (
         <ComposeWindow

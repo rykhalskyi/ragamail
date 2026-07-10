@@ -13,6 +13,7 @@ import {
   ChevronRight,
   AlertCircle,
   Mail,
+  Database,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,8 @@ interface SidebarProps {
   onSync: () => void;
   onCompose: () => void;
   onLogout: () => void;
+  onDbPlayground: () => void;
+  dbPlaygroundActive: boolean;
   syncing: boolean;
 }
 
@@ -49,6 +52,8 @@ export function Sidebar({
   onSync,
   onCompose,
   onLogout,
+  onDbPlayground,
+  dbPlaygroundActive,
   syncing,
 }: SidebarProps) {
   const [userLabelsOpen, setUserLabelsOpen] = useState(false);
@@ -120,6 +125,22 @@ export function Sidebar({
           )}
         </nav>
       </ScrollArea>
+
+      {/* DB Playground */}
+      <div className="px-2 pb-1">
+        <button
+          onClick={onDbPlayground}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all group",
+            dbPlaygroundActive
+              ? "bg-violet-500/15 text-violet-400 font-medium"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
+        >
+          <Database className={cn("w-4 h-4 shrink-0 transition-colors", dbPlaygroundActive ? "text-violet-400" : "group-hover:text-foreground")} />
+          <span className="flex-1 text-left truncate">DB Playground</span>
+        </button>
+      </div>
 
       {/* Footer actions */}
       <div className="border-t border-border p-2 flex gap-1">
