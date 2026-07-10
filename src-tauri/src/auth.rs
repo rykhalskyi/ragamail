@@ -32,6 +32,7 @@ pub struct TokenResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserInfo {
     pub email: String,
+    #[serde(rename = "email_verified")]
     pub verified_email: bool,
 }
 
@@ -286,10 +287,15 @@ impl AuthManager {
             return Err(format!("Failed to retrieve UserInfo: {}", res.status()));
         }
 
-        let user_info: UserInfo = res
-            .json()
+        let body_text = res
+            .text()
             .await
-            .map_err(|e| format!("Failed to parse UserInfo JSON: {}", e))?;
+            .map_err(|e| format!("Failed to read UserInfo response body: {}", e))?;
+
+        eprintln!("[auth] UserInfo raw response body: {}", body_text);
+
+        let user_info: UserInfo = serde_json::from_str(&body_text)
+            .map_err(|e| format!("Failed to parse UserInfo JSON. Body: {}. Error: {}", body_text, e))?;
 
         Ok(user_info.email)
     }
