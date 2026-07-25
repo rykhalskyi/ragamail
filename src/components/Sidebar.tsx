@@ -14,6 +14,8 @@ import {
   AlertCircle,
   Mail,
   Database,
+  Cpu,
+  Terminal,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -41,7 +43,11 @@ interface SidebarProps {
   onLogout: () => void;
   onDbPlayground: () => void;
   dbPlaygroundActive: boolean;
+  showMcpLogs: boolean;
+  onShowMcpLogs: () => void;
   syncing: boolean;
+  mcpEnabled: boolean;
+  onToggleMcp: () => void;
 }
 
 export function Sidebar({
@@ -54,7 +60,11 @@ export function Sidebar({
   onLogout,
   onDbPlayground,
   dbPlaygroundActive,
+  showMcpLogs,
+  onShowMcpLogs,
   syncing,
+  mcpEnabled,
+  onToggleMcp,
 }: SidebarProps) {
   const [userLabelsOpen, setUserLabelsOpen] = useState(false);
 
@@ -126,6 +136,22 @@ export function Sidebar({
         </nav>
       </ScrollArea>
 
+      {/* MCP Logs */}
+      <div className="px-2 pb-1">
+        <button
+          onClick={onShowMcpLogs}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all group",
+            showMcpLogs
+              ? "bg-violet-500/15 text-violet-400 font-medium"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
+        >
+          <Terminal className={cn("w-4 h-4 shrink-0 transition-colors", showMcpLogs ? "text-violet-400" : "group-hover:text-foreground")} />
+          <span className="flex-1 text-left truncate">MCP Logs</span>
+        </button>
+      </div>
+
       {/* DB Playground */}
       <div className="px-2 pb-1">
         <button
@@ -139,6 +165,33 @@ export function Sidebar({
         >
           <Database className={cn("w-4 h-4 shrink-0 transition-colors", dbPlaygroundActive ? "text-violet-400" : "group-hover:text-foreground")} />
           <span className="flex-1 text-left truncate">DB Playground</span>
+        </button>
+      </div>
+
+      {/* MCP Server Toggle */}
+      <div className="px-2 pb-1">
+        <button
+          onClick={onToggleMcp}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all group",
+            mcpEnabled
+              ? "bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
+        >
+          <Cpu className={cn("w-4 h-4 shrink-0 transition-colors", mcpEnabled ? "text-emerald-400" : "group-hover:text-foreground")} />
+          <span className="flex-1 text-left truncate">MCP Server</span>
+          <span className={cn(
+            "relative flex h-2.5 w-2.5 shrink-0",
+          )}>
+            {mcpEnabled && (
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50" />
+            )}
+            <span className={cn(
+              "relative inline-flex rounded-full h-2.5 w-2.5",
+              mcpEnabled ? "bg-emerald-500" : "bg-muted-foreground/40"
+            )} />
+          </span>
         </button>
       </div>
 

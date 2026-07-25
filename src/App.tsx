@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Group as ResizablePanelGroup, Panel as ResizablePanel, Separator as ResizableHandle } from "react-resizable-panels";
 import { api } from "@/lib/tauri";
 import { Sidebar } from "@/components/Sidebar";
 import { EmailPane } from "@/components/EmailPane";
@@ -7,6 +8,7 @@ import { EmailDetail as EmailDetailView } from "@/components/EmailDetail";
 import { ComposeWindow } from "@/components/ComposeWindow";
 import { LoginScreen } from "@/components/LoginScreen";
 import { DbPlayground } from "@/components/DbPlayground";
+import { McpLogViewer } from "@/components/McpLogViewer";
 
 export default function App() {
   const queryClient = useQueryClient();
@@ -19,6 +21,8 @@ export default function App() {
   const [replyTo, setReplyTo] = useState<{ to: string; subject: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showPlayground, setShowPlayground] = useState(false);
+  const [showMcpLogs, setShowMcpLogs] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(true);
 
   // Check if already authenticated on startup
   useEffect(() => {
@@ -28,6 +32,8 @@ export default function App() {
         setAuthChecked(true);
       })
       .catch(() => setAuthChecked(true));
+    // Fetch MCP status
+    api.getMcpStatus().then(setMcpEnabled).catch(() => {});
   }, []);
 
   // Fetch labels
@@ -87,6 +93,17 @@ export default function App() {
     setSelectedEmailId(null);
   }, []);
 
+  const handleToggleMcp = useCallback(async () => {
+    const next = !mcpEnabled;
+    setMcpEnabled(next);
+    try {
+      await api.setMcpStatus(next);
+    } catch (e) {
+      setMcpEnabled(!next); // revert on failure
+      console.error("Failed to toggle MCP:", e);
+    }
+  }, [mcpEnabled]);
+
   const handleReply = useCallback(() => {
     if (!emailDetail) return;
     setReplyTo({
@@ -123,34 +140,44 @@ export default function App() {
         email={userEmail}
         labels={labels}
         selectedLabel={selectedLabel}
-        onSelectLabel={(label) => { handleSelectLabel(label); setShowPlayground(false); }}
+        onSelectLabel={(label) => { handleSelectLabel(label); setShowPlayground(false); setShowMcpLogs(false); }}
         onSync={handleSync}
         onCompose={() => { setReplyTo(null); setComposing(true); }}
         onLogout={handleLogout}
-        onDbPlayground={() => setShowPlayground(p => !p)}
+        onDbPlayground={() => { setShowPlayground(p => !p); setShowMcpLogs(false); }}
         dbPlaygroundActive={showPlayground}
+        showMcpLogs={showMcpLogs}
+        onShowMcpLogs={() => { setShowMcpLogs(p => !p); setShowPlayground(false); }}
         syncing={syncing}
+        mcpEnabled={mcpEnabled}
+        onToggleMcp={handleToggleMcp}
       />
 
       {showPlayground ? (
         <DbPlayground />
+      ) : showMcpLogs ? (
+        <McpLogViewer />
       ) : (
-        <>
-          <EmailPane
-            emails={emails}
-            selectedId={selectedEmailId}
-            onSelect={setSelectedEmailId}
-            onSearch={handleSearch}
-            isLoading={emailsLoading}
-            label={selectedLabel}
-          />
-
-          <EmailDetailView
-            email={emailDetail ?? null}
-            isLoading={!!selectedEmailId && detailLoading}
-            onReply={handleReply}
-          />
-        </>
+        <ResizablePanelGroup orientation="horizontal" className="flex-1">
+          <ResizablePanel defaultSize="35" minSize="20" maxSize="60">
+            <EmailPane
+              emails={emails}
+              selectedId={selectedEmailId}
+              onSelect={setSelectedEmailId}
+              onSearch={handleSearch}
+              isLoading={emailsLoading}
+              label={selectedLabel}
+            />
+          </ResizablePanel>
+          <ResizableHandle className="w-[3px] bg-border/40 hover:bg-primary/60 active:bg-primary transition-colors relative after:absolute after:inset-y-0 after:-left-1 after:-right-1 after:cursor-col-resize cursor-col-resize" />
+          <ResizablePanel defaultSize="65" minSize="25">
+            <EmailDetailView
+              email={emailDetail ?? null}
+              isLoading={!!selectedEmailId && detailLoading}
+              onReply={handleReply}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       )}
 
       {composing && (

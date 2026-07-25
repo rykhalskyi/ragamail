@@ -38,7 +38,7 @@ export function EmailPane({
   const title = label.charAt(0) + label.slice(1).toLowerCase();
 
   return (
-    <div className="flex flex-col h-full border-r border-border bg-background w-80 shrink-0">
+    <div className="flex flex-col h-full bg-background">
       {/* Header */}
       <div className="px-4 pt-4 pb-3 border-b border-border">
         <h2 className="text-base font-semibold text-foreground mb-3">{title}</h2>

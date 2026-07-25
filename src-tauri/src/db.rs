@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, Result};
 use std::path::Path;
 
 pub struct Db {
-    // For convenience, we can wrap Connection or open/close connection on-demand, 
+    // For convenience, we can wrap Connection or open/close connection on-demand,
     // or pass Connection references. We will design functions that accept a connection.
 }
 
@@ -71,6 +71,18 @@ impl Db {
             [],
         )?;
 
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS mcp_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp INTEGER NOT NULL,
+                method TEXT NOT NULL,
+                request TEXT NOT NULL,
+                response TEXT,
+                is_error INTEGER NOT NULL DEFAULT 0
+            );",
+            [],
+        )?;
+
         // FTS5 Virtual Table for full-text search
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS email_search USING fts5(
@@ -112,7 +124,11 @@ impl Db {
 
     pub fn insert_email(conn: &Connection, email: &EmailDetail) -> Result<()> {
         let labels_str = serde_json::to_string(&email.labels).unwrap_or_else(|_| "[]".to_string());
-        let is_read = if email.labels.iter().any(|l| l == "UNREAD") { 0 } else { 1 };
+        let is_read = if email.labels.iter().any(|l| l == "UNREAD") {
+            0
+        } else {
+            1
+        };
 
         conn.execute(
             "INSERT OR REPLACE INTO emails (id, thread_id, subject, from_address, to_address, date, snippet, body_html, body_text, is_read, labels_json)
@@ -133,57 +149,57 @@ impl Db {
         )?;
 
         // Clear existing attachments for this email
-        conn.execute("DELETE FROM attachments WHERE message_id = ?1", params![email.id])?;
+        conn.execute(
+            "DELETE FROM attachments WHERE message_id = ?1",
+            params![email.id],
+        )?;
 
         // Insert attachments
         for att in &email.attachments {
             conn.execute(
                 "INSERT INTO attachments (id, message_id, filename, mime_type, size)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![att.id, email.id, att.filename, att.mime_type, att.size as i64],
+                params![
+                    att.id,
+                    email.id,
+                    att.filename,
+                    att.mime_type,
+                    att.size as i64
+                ],
             )?;
         }
 
         Ok(())
     }
 
-    pub fn get_emails(conn: &Connection, label: Option<&str>, limit: i64, offset: i64) -> Result<Vec<EmailHeader>> {
-        let mut query = "SELECT id, thread_id, subject, from_address, to_address, date, snippet, is_read, labels_json 
-                         FROM emails ".to_string();
-        
-        let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-
-        if let Some(lbl) = label {
-            // Check if label matches JSON array. In SQLite, we can use JSON_EACH or simple LIKE check if structure is simple.
-            // Since it's stored as JSON string ["INBOX", "UNREAD"], we can do json_each or LIKE.
-            // Let's use json_each: exists (select 1 from json_each(labels_json) where value = ?)
-            query.push_str("WHERE EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value = ?1) ");
-            params_vec.push(Box::new(lbl.to_string()));
-        }
-
-        query.push_str("ORDER BY date DESC LIMIT ?2 OFFSET ?3");
-        // Ensure index for params matches
-        let param_lbl_idx = if label.is_some() { 1 } else { 0 };
-
-        let mut stmt = conn.prepare(&query)?;
-        
+    pub fn get_emails(
+        conn: &Connection,
+        label: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<EmailHeader>> {
         let mapper = |row: &rusqlite::Row<'_>| Self::row_to_email_header(row);
-        let rows = if param_lbl_idx == 1 {
-            let lbl_val = params_vec.remove(0);
-            stmt.query_map(
-                params![lbl_val, limit, offset],
-                mapper
-            )?
-        } else {
-            stmt.query_map(
-                params![limit, offset],
-                mapper
-            )?
-        };
 
         let mut emails = Vec::new();
-        for email_res in rows {
-            emails.push(email_res?);
+        if let Some(lbl) = label {
+            let mut stmt = conn.prepare(
+                "SELECT id, thread_id, subject, from_address, to_address, date, snippet, is_read, labels_json
+                 FROM emails
+                 WHERE EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value = ?1)
+                 ORDER BY date DESC LIMIT ?2 OFFSET ?3"
+            )?;
+            for email_res in stmt.query_map(params![lbl, limit, offset], mapper)? {
+                emails.push(email_res?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, thread_id, subject, from_address, to_address, date, snippet, is_read, labels_json
+                 FROM emails
+                 ORDER BY date DESC LIMIT ?1 OFFSET ?2"
+            )?;
+            for email_res in stmt.query_map(params![limit, offset], mapper)? {
+                emails.push(email_res?);
+            }
         }
         Ok(emails)
     }
@@ -215,7 +231,7 @@ impl Db {
 
         if let Some(email_res) = rows.next() {
             let mut email = email_res?;
-            
+
             // Fetch attachments
             let mut att_stmt = conn.prepare(
                 "SELECT id, filename, mime_type, size FROM attachments WHERE message_id = ?1",
