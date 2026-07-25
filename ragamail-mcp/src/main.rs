@@ -1,4 +1,4 @@
-use rmcp::{ServerHandler, model::ServerInfo};
+use rmcp::ServiceExt;
 use rusqlite::Connection;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,20 @@ impl RagamailMcp {
     pub fn new(db_path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         let conn = Connection::open(&db_path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
+        
+        // Ensure mcp_logs table exists
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS mcp_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp INTEGER NOT NULL,
+                method TEXT NOT NULL,
+                request TEXT NOT NULL,
+                response TEXT,
+                is_error INTEGER NOT NULL DEFAULT 0
+            );",
+            [],
+        )?;
+
         Ok(Self {
             db: Arc::new(Mutex::new(conn)),
         })

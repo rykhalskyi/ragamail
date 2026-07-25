@@ -51,36 +51,52 @@ pub async fn sync_emails(db_state: State<'_, DbState>) -> Result<(), String> {
         Db::update_labels(&conn, &labels).map_err(|e| e.to_string())?;
     }
 
-    // 2. Fetch list of latest 100 messages from Gmail
+    // 2. Fetch list of latest messages from Gmail (with pagination)
     // In a production app, we would query the historyId delta.
-    // For simplicity and completeness, we fetch the 100 most recent inbox items.
-    let (messages, next_token) = GmailClient::fetch_messages_list(None, Some(100), None).await?;
-    debug_log(&format!("[sync] fetch_messages_list returned {} messages, nextPageToken: {:?}", messages.len(), next_token));
-
-    // 3. For each message, if it is not already in the DB, fetch it and insert it.
-    // We lock the connection only during writing to keep reading responsive.
+    // For simplicity and completeness, we fetch the 100 most recent inbox items per page.
     let mut inserted = 0;
     let mut skipped = 0;
-    for (msg_id, _) in &messages {
-        let exists = {
-            let conn = db_state.0.lock().map_err(|e| e.to_string())?;
-            Db::get_email_detail(&conn, msg_id).map_err(|e| e.to_string())?.is_some()
-        };
+    let mut page_token: Option<String> = None;
+    loop {
+        let (messages, next_token) = GmailClient::fetch_messages_list(None, Some(100), page_token.as_deref()).await?;
+        debug_log(&format!("[sync] fetch_messages_list returned {} messages, nextPageToken: {:?}", messages.len(), next_token));
 
-        if !exists {
-            match GmailClient::fetch_message_details(msg_id).await {
-                Ok(detail) => {
-                    debug_log(&format!("[sync]   inserting msg {} with labels: {:?}", msg_id, detail.labels));
-                    let conn = db_state.0.lock().map_err(|e| e.to_string())?;
-                    Db::insert_email(&conn, &detail).map_err(|e| e.to_string())?;
-                    inserted += 1;
+        if messages.is_empty() {
+            break;
+        }
+
+        // 3. For each message, if it is not already in the DB, fetch it and insert it.
+        // We lock the connection only during writing to keep reading responsive.
+        for (msg_id, _) in &messages {
+            let exists = {
+                let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+                Db::get_email_detail(&conn, msg_id).map_err(|e| e.to_string())?.is_some()
+            };
+
+            if !exists {
+                debug_log(&format!("[sync]   fetching details for new msg {}", msg_id));
+                match GmailClient::fetch_message_details(msg_id).await {
+                    Ok(detail) => {
+                        debug_log(&format!("[sync]   inserting msg {} with labels: {:?}", msg_id, detail.labels));
+                        let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+                        if let Err(e) = Db::insert_email(&conn, &detail) {
+                            debug_log(&format!("[sync]   FAILED to insert email {}: {}", msg_id, e));
+                        } else {
+                            inserted += 1;
+                        }
+                    }
+                    Err(e) => {
+                        debug_log(&format!("[sync]   FAILED to fetch details for email {}: {}", msg_id, e));
+                    }
                 }
-                Err(e) => {
-                    debug_log(&format!("[sync]   FAILED to fetch details for email {}: {}", msg_id, e));
-                }
+            } else {
+                skipped += 1;
             }
-        } else {
-            skipped += 1;
+        }
+
+        match next_token {
+            Some(token) => page_token = Some(token),
+            None => break,
         }
     }
     debug_log(&format!("[sync] done: {} inserted, {} skipped", inserted, skipped));
@@ -114,10 +130,16 @@ pub fn get_emails(
     debug_log(&format!("[get_emails] label={:?} limit={} offset={} returned {} emails", label, limit_val, offset_val, results.len()));
     if results.is_empty() {
         // Dump all emails in DB to understand what's available
-        let all = Db::get_emails(&conn, None, 200, 0).unwrap_or_default();
-        debug_log(&format!("[get_emails] total emails in DB (no filter): {}", all.len()));
-        for e in &all {
-            debug_log(&format!("[get_emails]   available: id={} subject={} labels={:?}", e.id, e.subject, e.labels));
+        match Db::get_emails(&conn, None, 200, 0) {
+            Ok(all) => {
+                debug_log(&format!("[get_emails] total emails in DB (no filter): {}", all.len()));
+                for e in &all {
+                    debug_log(&format!("[get_emails]   available: id={} subject={} labels={:?}", e.id, e.subject, e.labels));
+                }
+            }
+            Err(e) => {
+                debug_log(&format!("[get_emails] ERROR no-filter query failed: {}", e));
+            }
         }
     }
     Ok(results)
@@ -204,4 +226,77 @@ pub fn execute_raw_sql(db_state: State<'_, DbState>, sql: String) -> Result<serd
         "rows": results
     }))
 }
+
+#[tauri::command]
+pub fn get_mcp_status(db_state: State<'_, DbState>) -> Result<bool, String> {
+    let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT value FROM sync_state WHERE key = 'mcp_server_enabled'")
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    if let Some(res) = rows.next() {
+        let val = res.map_err(|e| e.to_string())?;
+        Ok(val == "true")
+    } else {
+        Ok(true) // default to true
+    }
+}
+
+#[tauri::command]
+pub fn set_mcp_status(db_state: State<'_, DbState>, enabled: bool) -> Result<(), String> {
+    let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('mcp_server_enabled', ?1)",
+        rusqlite::params![if enabled { "true" } else { "false" }],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct McpLogEntry {
+    id: i64,
+    timestamp: i64,
+    method: String,
+    request: String,
+    response: Option<String>,
+    is_error: bool,
+}
+
+#[tauri::command]
+pub fn get_mcp_logs(db_state: State<'_, DbState>) -> Result<Vec<McpLogEntry>, String> {
+    let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id, timestamp, method, request, response, is_error FROM mcp_logs ORDER BY id DESC LIMIT 100")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let is_error_int: i32 = row.get(5)?;
+            Ok(McpLogEntry {
+                id: row.get(0)?,
+                timestamp: row.get(1)?,
+                method: row.get(2)?,
+                request: row.get(3)?,
+                response: row.get(4)?,
+                is_error: is_error_int != 0,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    
+    let mut logs = Vec::new();
+    for row in rows {
+        logs.push(row.map_err(|e| e.to_string())?);
+    }
+    Ok(logs)
+}
+
+#[tauri::command]
+pub fn clear_mcp_logs(db_state: State<'_, DbState>) -> Result<(), String> {
+    let conn = db_state.0.lock().map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM mcp_logs", []).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 

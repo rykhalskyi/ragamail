@@ -3,6 +3,7 @@ use crate::types::{AttachmentMeta, EmailDetail, MailLabel};
 use base64::Engine;
 use mail_parser::{Address, MimeHeaders};
 use reqwest::Client;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use serde::Deserialize;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -172,74 +173,96 @@ impl GmailClient {
             .decode(body.raw.trim())
             .map_err(|e| format!("Base64 decode failed for message {}: {}", id, e))?;
 
-        // Parse MIME email structure
-        let parser = mail_parser::MessageParser::new();
-        let message = parser.parse(&raw_bytes)
-            .ok_or_else(|| format!("Failed to parse raw RFC 2822 email: {}", id))?;
-
-        let subject = message.subject().unwrap_or("No Subject").to_string();
-        let from_address = Self::parse_address(message.from());
-        let to_address = Self::parse_address(message.to());
-        let date_ms = message.date().map(|d| d.to_timestamp() as i64).unwrap_or(0);
-        
-        // Extract plain text snippet
-        let snippet = message.body_text(0)
-            .map(|text| {
-                let trimmed = text.trim();
-                if trimmed.len() > 150 {
-                    format!("{}...", &trimmed[..150])
-                } else {
-                    trimmed.to_string()
-                }
-            })
-            .unwrap_or_else(|| "No snippet available".to_string());
-
-        // Extract full bodies
-        let body_html = message.body_html(0).map(|html| html.to_string());
-        let body_text = message.body_text(0).map(|text| text.to_string());
-
-        // Extract attachments
-        let mut attachments = Vec::new();
-        for part in message.attachments() {
-            let filename = part.attachment_name().unwrap_or("unnamed_attachment").to_string();
-            let mime_type = part.content_type().map(|c| {
-                if let Some(sub) = c.subtype() {
-                    format!("{}/{}", c.ctype(), sub)
-                } else {
-                    c.ctype().to_string()
-                }
-            }).unwrap_or_else(|| "application/octet-stream".to_string());
-            let size = part.contents().len();
-            
-            // Generate a unique attachment ID using message ID + index or content-id
-            let part_id = part.content_id().unwrap_or(&filename).to_string();
-
-            attachments.push(AttachmentMeta {
-                id: format!("{}_{}", id, part_id),
-                filename,
-                mime_type,
-                size,
-            });
-
-            // Note: In an optimized version, we can write the attachment `part.contents()` 
-            // to the local disk in an attachments directory.
-        }
-
+        // Parse MIME email structure and extract fields (wrapped in catch_unwind
+        // because mail-parser can panic on some malformed emails)
+        let msg_id = body.id.clone();
+        let msg_id_for_log = msg_id.clone();
+        let msg_thread_id = body.thread_id.clone();
         let labels = body.label_ids.unwrap_or_default();
 
-        Ok(EmailDetail {
-            id: body.id,
-            thread_id: body.thread_id,
-            subject,
-            from_address,
-            to_address,
-            date: date_ms,
-            snippet,
-            body_html,
-            body_text,
-            labels,
-            attachments,
-        })
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<EmailDetail, String> {
+            let parser = mail_parser::MessageParser::new();
+            let message = parser.parse(&raw_bytes)
+                .ok_or_else(|| format!("Failed to parse raw RFC 2822 email: {}", msg_id))?;
+
+            let subject = message.subject().unwrap_or("No Subject").to_string();
+            let from_address = Self::parse_address(message.from());
+            let to_address = Self::parse_address(message.to());
+            let date_ms = message.date().map(|d| d.to_timestamp() as i64).unwrap_or(0);
+            
+            // Extract plain text snippet
+            let snippet = message.body_text(0)
+                .map(|text| {
+                    let trimmed = text.trim();
+                    if trimmed.len() > 150 {
+                        format!("{}...", &trimmed[..150])
+                    } else {
+                        trimmed.to_string()
+                    }
+                })
+                .unwrap_or_else(|| "No snippet available".to_string());
+
+            // Extract full bodies
+            let body_html = message.body_html(0).map(|html| html.to_string());
+            let body_text = message.body_text(0).map(|text| text.to_string());
+
+            // Extract attachments
+            let mut attachments = Vec::new();
+            for (idx, part) in message.attachments().enumerate() {
+                let filename = part.attachment_name().unwrap_or("unnamed_attachment").to_string();
+                let mime_type = part.content_type().map(|c| {
+                    if let Some(sub) = c.subtype() {
+                        format!("{}/{}", c.ctype(), sub)
+                    } else {
+                        c.ctype().to_string()
+                    }
+                }).unwrap_or_else(|| "application/octet-stream".to_string());
+                let size = part.contents().len();
+                
+                // Generate a unique attachment ID using message ID + index + content-id/filename
+                let part_id = part.content_id().unwrap_or(&filename).to_string();
+
+                attachments.push(AttachmentMeta {
+                    id: format!("{}_{}_{}", msg_id, idx, part_id),
+                    filename,
+                    mime_type,
+                    size,
+                });
+            }
+
+            Ok(EmailDetail {
+                id: msg_id,
+                thread_id: msg_thread_id,
+                subject,
+                from_address,
+                to_address,
+                date: date_ms,
+                snippet,
+                body_html,
+                body_text,
+                labels,
+                attachments,
+            })
+        }));
+
+        match result {
+            Ok(Ok(detail)) => {
+                debug_log(&format!("[gmail] fetch_message_details: successfully parsed msg {}", msg_id_for_log));
+                Ok(detail)
+            }
+            Ok(Err(e)) => {
+                debug_log(&format!("[gmail] fetch_message_details: parse error for msg {}: {}", msg_id_for_log, e));
+                Err(e)
+            }
+            Err(panic_err) => {
+                let panic_msg = panic_err
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic_err.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown cause".to_string());
+                Err(format!("Panic while processing email {}: {}", id, panic_msg))
+            }
+        }
     }
 
     pub async fn send_email(to: &str, subject: &str, body: &str) -> Result<(), String> {

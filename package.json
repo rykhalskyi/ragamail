@@ -20,7 +20,8 @@
     "@tauri-apps/plugin-opener": "^2",
     "class-variance-authority": "^0.7.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "react-resizable-panels": "^4.12.2"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.2",

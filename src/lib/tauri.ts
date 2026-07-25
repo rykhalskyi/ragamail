@@ -58,4 +58,16 @@ export const api = {
 
   executeRawSql: (sql: string): Promise<any> =>
     invoke("execute_raw_sql", { sql }),
+
+  getMcpStatus: (): Promise<boolean> =>
+    invoke("get_mcp_status"),
+
+  setMcpStatus: (enabled: boolean): Promise<void> =>
+    invoke("set_mcp_status", { enabled }),
+
+  getMcpLogs: (): Promise<any[]> =>
+    invoke("get_mcp_logs"),
+
+  clearMcpLogs: (): Promise<void> =>
+    invoke("clear_mcp_logs"),
 };

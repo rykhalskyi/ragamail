@@ -14,6 +14,7 @@ import {
   AlertCircle,
   Mail,
   Database,
+  Cpu,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,8 @@ interface SidebarProps {
   onDbPlayground: () => void;
   dbPlaygroundActive: boolean;
   syncing: boolean;
+  mcpEnabled: boolean;
+  onToggleMcp: () => void;
 }
 
 export function Sidebar({
@@ -55,6 +58,8 @@ export function Sidebar({
   onDbPlayground,
   dbPlaygroundActive,
   syncing,
+  mcpEnabled,
+  onToggleMcp,
 }: SidebarProps) {
   const [userLabelsOpen, setUserLabelsOpen] = useState(false);
 
@@ -139,6 +144,33 @@ export function Sidebar({
         >
           <Database className={cn("w-4 h-4 shrink-0 transition-colors", dbPlaygroundActive ? "text-violet-400" : "group-hover:text-foreground")} />
           <span className="flex-1 text-left truncate">DB Playground</span>
+        </button>
+      </div>
+
+      {/* MCP Server Toggle */}
+      <div className="px-2 pb-1">
+        <button
+          onClick={onToggleMcp}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all group",
+            mcpEnabled
+              ? "bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
+        >
+          <Cpu className={cn("w-4 h-4 shrink-0 transition-colors", mcpEnabled ? "text-emerald-400" : "group-hover:text-foreground")} />
+          <span className="flex-1 text-left truncate">MCP Server</span>
+          <span className={cn(
+            "relative flex h-2.5 w-2.5 shrink-0",
+          )}>
+            {mcpEnabled && (
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-50" />
+            )}
+            <span className={cn(
+              "relative inline-flex rounded-full h-2.5 w-2.5",
+              mcpEnabled ? "bg-emerald-500" : "bg-muted-foreground/40"
+            )} />
+          </span>
         </button>
       </div>
 

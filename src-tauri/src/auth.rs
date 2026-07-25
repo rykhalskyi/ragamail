@@ -2,10 +2,22 @@ use keyring::Entry;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::OnceLock;
 use url::Url;
+
+fn debug_log(msg: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("ragamail_debug.log")
+    {
+        let _ = writeln!(f, "{}", msg);
+    }
+    println!("{}", msg);
+}
 
 // OAuth Creds - Loaded from Env or returned as configuration error
 fn get_oauth_credentials() -> Result<(String, String), String> {
@@ -103,6 +115,7 @@ impl AuthManager {
     /// Start a local server on a free port, open the user's browser, and wait for OAuth callback
     pub async fn start_oauth_flow(app_handle: tauri::AppHandle) -> Result<String, String> {
         let (client_id, _) = get_oauth_credentials()?;
+        debug_log("[auth] start_oauth_flow: beginning OAuth flow");
 
         // Bind TCP listener to an ephemeral port
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -111,17 +124,20 @@ impl AuthManager {
         let redirect_uri = format!("http://127.0.0.1:{}", port);
 
         // Build Google Authorization URL
+        let scopes = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email";
         let auth_url = format!(
             "https://accounts.google.com/o/oauth2/v2/auth?\
              client_id={}&\
              redirect_uri={}&\
              response_type=code&\
-             scope=https://www.googleapis.com/auth/gmail.modify%20https://www.googleapis.com/auth/userinfo.email&\
+             scope={}&\
              access_type=offline&\
              prompt=consent",
             client_id,
-            urlencoding::encode(&redirect_uri)
+            urlencoding::encode(&redirect_uri),
+            urlencoding::encode(scopes)
         );
+        debug_log(&format!("[auth] start_oauth_flow: auth URL (first 300 chars): {}", &auth_url[..auth_url.len().min(300)]));
 
         // Open user's browser using Tauri's opener plugin
         use tauri_plugin_opener::OpenerExt;
@@ -224,24 +240,39 @@ impl AuthManager {
             .await
             .map_err(|e| format!("Failed to parse token response JSON: {}", e))?;
 
+        debug_log(&format!("[auth] exchange_code_for_tokens: scopes='{}'", tokens.scope));
+        debug_log(&format!("[auth] exchange_code_for_tokens: has refresh_token={}", tokens.refresh_token.is_some()));
+
         Ok(tokens)
     }
 
     /// Retrieve access token, refreshing if necessary
     pub async fn get_access_token() -> Result<String, String> {
+        use std::time::Duration;
+
         // Return cached token if present
         if let Ok(cache) = get_token_cache().lock() {
             if let Some(tok) = &*cache {
                 return Ok(tok.clone());
             }
         }
+        debug_log("[auth] get_access_token: no cached token, need to refresh");
 
         // Refresh token since no cached token exists
-        let refresh_token = Self::get_refresh_token()?
-            .ok_or_else(|| "No user authenticated. Please log in first.".to_string())?;
+        let refresh_token = match Self::get_refresh_token() {
+            Ok(Some(tok)) => tok,
+            Ok(None) => return Err("No user authenticated. Please log in first.".to_string()),
+            Err(e) => return Err(format!("Keyring error reading refresh token: {}", e)),
+        };
+        debug_log("[auth] get_access_token: got refresh token from keyring");
 
         let (client_id, client_secret) = get_oauth_credentials()?;
-        let client = Client::new();
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
         let mut params = HashMap::new();
         params.insert("client_id", client_id.as_str());
@@ -249,12 +280,14 @@ impl AuthManager {
         params.insert("refresh_token", refresh_token.as_str());
         params.insert("grant_type", "refresh_token");
 
+        debug_log("[auth] get_access_token: posting to oauth2.googleapis.com/token");
         let res = client
             .post("https://oauth2.googleapis.com/token")
             .form(&params)
             .send()
             .await
             .map_err(|e| format!("HTTP request error during token refresh: {}", e))?;
+        debug_log(&format!("[auth] get_access_token: got response status={}", res.status()));
 
         if !res.status().is_success() {
             let err_text = res.text().await.unwrap_or_default();
@@ -265,6 +298,7 @@ impl AuthManager {
             .json()
             .await
             .map_err(|e| format!("Failed to parse refreshed token JSON: {}", e))?;
+        debug_log(&format!("[auth] get_access_token: token refreshed, scope='{}'", tokens.scope));
 
         // Cache the newly retrieved access token
         if let Ok(mut cache) = get_token_cache().lock() {

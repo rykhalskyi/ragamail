@@ -5,11 +5,27 @@ mod types;
 mod commands;
 
 use commands::DbState;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
+fn debug_log(msg: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("ragamail_debug.log")
+    {
+        let _ = writeln!(f, "{}", msg);
+    }
+    println!("{}", msg);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let build_ts = env!("BUILD_TIMESTAMP");
+    debug_log(&format!("[ragamail] BUILD {} starting (v2 - catch_unwind + pagination + sql_fix)", build_ts));
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -35,7 +51,11 @@ pub fn run() {
             commands::search_emails,
             commands::get_labels,
             commands::send_email,
-            commands::execute_raw_sql
+            commands::execute_raw_sql,
+            commands::get_mcp_status,
+            commands::set_mcp_status,
+            commands::get_mcp_logs,
+            commands::clear_mcp_logs
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

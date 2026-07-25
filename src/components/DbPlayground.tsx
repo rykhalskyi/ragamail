@@ -45,6 +45,48 @@ export function DbPlayground() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // MCP state
+  const [mcpEnabled, setMcpEnabled] = useState(true);
+  const [mcpLogs, setMcpLogs] = useState<any[]>([]);
+  const [expandedLogId, setExpandedLogId] = useState<number | null>(null);
+
+  // Fetch MCP status and logs
+  const fetchMcpState = async () => {
+    try {
+      const status = await api.getMcpStatus();
+      setMcpEnabled(status);
+      const logs = await api.getMcpLogs();
+      setMcpLogs(logs);
+    } catch (e) {
+      console.error("Failed to fetch MCP state", e);
+    }
+  };
+
+  useEffect(() => {
+    fetchMcpState();
+    // Poll every 1.5s for real-time updates while this panel is open
+    const interval = setInterval(fetchMcpState, 1500);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleToggleMcp = async () => {
+    try {
+      await api.setMcpStatus(!mcpEnabled);
+      setMcpEnabled(!mcpEnabled);
+    } catch (e) {
+      console.error("Failed to set MCP status", e);
+    }
+  };
+
+  const handleClearMcpLogs = async () => {
+    try {
+      await api.clearMcpLogs();
+      setMcpLogs([]);
+    } catch (e) {
+      console.error("Failed to clear MCP logs", e);
+    }
+  };
+
   // Common presets
   const presets = [
     {
@@ -493,6 +535,142 @@ export function DbPlayground() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Right Column: MCP Server Control & Log Panel */}
+      <div className="w-[420px] border-l border-border flex flex-col h-full bg-card/20 shrink-0">
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className={`w-2.5 h-2.5 rounded-full ${mcpEnabled ? "bg-emerald-500 animate-pulse" : "bg-rose-500"}`} />
+            <h2 className="text-sm font-semibold">MCP Server Control</h2>
+          </div>
+          <Button
+            variant={mcpEnabled ? "destructive" : "default"}
+            size="sm"
+            onClick={handleToggleMcp}
+            className={`h-7 px-3 text-xs font-semibold rounded-md shadow ${
+              mcpEnabled 
+                ? "bg-rose-600 hover:bg-rose-700 text-white" 
+                : "bg-emerald-600 hover:bg-emerald-700 text-white"
+            }`}
+          >
+            {mcpEnabled ? "Turn Off" : "Turn On"}
+          </Button>
+        </div>
+
+        <div className="p-4 border-b border-border bg-card/10 text-xs space-y-1.5 text-muted-foreground select-none">
+          <div className="flex items-center justify-between">
+            <span>Server Protocol:</span>
+            <span className="font-mono text-foreground font-semibold">stdio</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>Executable Command:</span>
+            <span className="font-mono text-[10px] text-foreground bg-muted px-1.5 py-0.5 rounded truncate max-w-[240px]" title="cargo run -p ragamail-mcp --manifest-path Cargo.toml">
+              cargo run -p ragamail-mcp ...
+            </span>
+          </div>
+          <p className="text-[10px] text-muted-foreground/60 leading-normal pt-1.5 border-t border-border/20">
+            {mcpEnabled 
+              ? "OpenCode or other MCP clients can now connect to search emails, get email details, and run SQL queries."
+              : "All MCP tool requests will be rejected with an error while the server is disabled."}
+          </p>
+        </div>
+
+        <div className="p-4 border-b border-border/60 flex items-center justify-between select-none">
+          <span className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground">
+            <Terminal className="w-3.5 h-3.5" />
+            Request Logs ({mcpLogs.length})
+          </span>
+          {mcpLogs.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleClearMcpLogs}
+              className="text-[10px] text-muted-foreground hover:text-foreground h-6 px-2"
+            >
+              Clear Logs
+            </Button>
+          )}
+        </div>
+
+        <ScrollArea className="flex-1 p-2 bg-card/5">
+          {mcpLogs.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground select-none">
+              <Clock className="w-8 h-8 opacity-20 mb-2" />
+              <p className="text-xs font-medium">No logs yet</p>
+              <p className="text-[10px] text-muted-foreground/60 max-w-[240px] mt-0.5">
+                Interact with the server via your MCP client (e.g. OpenCode) to see logs here.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {mcpLogs.map((log) => {
+                const isExpanded = expandedLogId === log.id;
+                const formattedTime = new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                
+                // Parse params and responses if possible
+                let parsedRequest = log.request;
+                try { parsedRequest = JSON.stringify(JSON.parse(log.request), null, 2); } catch (_) {}
+                
+                let parsedResponse = log.response;
+                try { parsedResponse = JSON.stringify(JSON.parse(log.response), null, 2); } catch (_) {}
+
+                return (
+                  <div
+                    key={log.id}
+                    className={`border border-border/40 rounded-md overflow-hidden bg-card/40 transition-all ${
+                      log.is_error ? "hover:border-rose-500/30 bg-rose-950/5" : "hover:border-border"
+                    }`}
+                  >
+                    <button
+                      onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
+                      className="w-full p-2 flex items-center justify-between text-left hover:bg-muted/40 transition-colors"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {isExpanded ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        )}
+                        <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          log.is_error 
+                            ? "bg-rose-500/10 text-rose-500 border border-rose-500/20" 
+                            : "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                        }`}>
+                          {log.is_error ? "ERROR" : "OK"}
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-foreground truncate">{log.method}</span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground font-mono shrink-0 ml-2">
+                        {formattedTime}
+                      </span>
+                    </button>
+                    {isExpanded && (
+                      <div className="border-t border-border/20 bg-black/10 px-2.5 py-2 font-mono text-[10px] space-y-2 select-text selection:bg-violet-500/20">
+                        <div>
+                          <div className="text-muted-foreground/60 text-[9px] uppercase tracking-wider mb-1 font-sans font-semibold">Request parameters:</div>
+                          <pre className="p-1.5 rounded bg-muted/40 text-foreground/90 overflow-x-auto whitespace-pre-wrap break-all leading-normal max-h-40">
+                            {parsedRequest}
+                          </pre>
+                        </div>
+                        {log.response && (
+                          <div>
+                            <div className="text-muted-foreground/60 text-[9px] uppercase tracking-wider mb-1 font-sans font-semibold">Response content:</div>
+                            <pre className={`p-1.5 rounded text-foreground/90 overflow-x-auto whitespace-pre-wrap break-all leading-normal max-h-60 ${
+                              log.is_error ? "bg-rose-950/20 border border-rose-900/20 text-rose-300" : "bg-muted/40"
+                            }`}>
+                              {parsedResponse}
+                            </pre>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </ScrollArea>
       </div>
     </div>
   );
