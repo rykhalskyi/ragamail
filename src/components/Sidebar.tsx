@@ -15,6 +15,7 @@ import {
   Mail,
   Database,
   Cpu,
+  Terminal,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,8 @@ interface SidebarProps {
   onLogout: () => void;
   onDbPlayground: () => void;
   dbPlaygroundActive: boolean;
+  showMcpLogs: boolean;
+  onShowMcpLogs: () => void;
   syncing: boolean;
   mcpEnabled: boolean;
   onToggleMcp: () => void;
@@ -57,6 +60,8 @@ export function Sidebar({
   onLogout,
   onDbPlayground,
   dbPlaygroundActive,
+  showMcpLogs,
+  onShowMcpLogs,
   syncing,
   mcpEnabled,
   onToggleMcp,
@@ -130,6 +135,22 @@ export function Sidebar({
           )}
         </nav>
       </ScrollArea>
+
+      {/* MCP Logs */}
+      <div className="px-2 pb-1">
+        <button
+          onClick={onShowMcpLogs}
+          className={cn(
+            "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all group",
+            showMcpLogs
+              ? "bg-violet-500/15 text-violet-400 font-medium"
+              : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          )}
+        >
+          <Terminal className={cn("w-4 h-4 shrink-0 transition-colors", showMcpLogs ? "text-violet-400" : "group-hover:text-foreground")} />
+          <span className="flex-1 text-left truncate">MCP Logs</span>
+        </button>
+      </div>
 
       {/* DB Playground */}
       <div className="px-2 pb-1">

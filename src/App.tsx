@@ -8,6 +8,7 @@ import { EmailDetail as EmailDetailView } from "@/components/EmailDetail";
 import { ComposeWindow } from "@/components/ComposeWindow";
 import { LoginScreen } from "@/components/LoginScreen";
 import { DbPlayground } from "@/components/DbPlayground";
+import { McpLogViewer } from "@/components/McpLogViewer";
 
 export default function App() {
   const queryClient = useQueryClient();
@@ -20,6 +21,7 @@ export default function App() {
   const [replyTo, setReplyTo] = useState<{ to: string; subject: string } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showPlayground, setShowPlayground] = useState(false);
+  const [showMcpLogs, setShowMcpLogs] = useState(false);
   const [mcpEnabled, setMcpEnabled] = useState(true);
 
   // Check if already authenticated on startup
@@ -138,12 +140,14 @@ export default function App() {
         email={userEmail}
         labels={labels}
         selectedLabel={selectedLabel}
-        onSelectLabel={(label) => { handleSelectLabel(label); setShowPlayground(false); }}
+        onSelectLabel={(label) => { handleSelectLabel(label); setShowPlayground(false); setShowMcpLogs(false); }}
         onSync={handleSync}
         onCompose={() => { setReplyTo(null); setComposing(true); }}
         onLogout={handleLogout}
-        onDbPlayground={() => setShowPlayground(p => !p)}
+        onDbPlayground={() => { setShowPlayground(p => !p); setShowMcpLogs(false); }}
         dbPlaygroundActive={showPlayground}
+        showMcpLogs={showMcpLogs}
+        onShowMcpLogs={() => { setShowMcpLogs(p => !p); setShowPlayground(false); }}
         syncing={syncing}
         mcpEnabled={mcpEnabled}
         onToggleMcp={handleToggleMcp}
@@ -151,6 +155,8 @@ export default function App() {
 
       {showPlayground ? (
         <DbPlayground />
+      ) : showMcpLogs ? (
+        <McpLogViewer />
       ) : (
         <ResizablePanelGroup orientation="horizontal" className="flex-1">
           <ResizablePanel defaultSize="35" minSize="20" maxSize="60">
